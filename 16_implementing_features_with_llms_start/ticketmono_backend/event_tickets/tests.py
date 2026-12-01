@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 from rest_framework.test import APITestCase
@@ -120,3 +122,87 @@ class EventTicketsTestCase(APITestCase):
         self.assertIn('tier', response.data['tickets'][0])
         self.assertEqual(response.data['tickets'][0]['tier']['name'], 'General Admission')
         self.assertIn('total_price', response.data)
+
+
+class MyEventsTestCase(APITestCase):
+    url = '/api/v1/my-events/'
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username='testuser',
+            password='testpass123',
+            role='user',
+        )
+        self.organizer = User.objects.create_user(
+            username='organizer',
+            password='testpass123',
+            role='event_organizer',
+        )
+        self.other_organizer = User.objects.create_user(
+            username='other_organizer',
+            password='testpass123',
+            role='event_organizer',
+        )
+        venue = Venue.objects.create(
+            name='Test Venue',
+            address='123 Test St',
+            owner=self.organizer,
+        )
+        self.sold_event = Event.objects.create(
+            name='Sold Event',
+            date_time=timezone.now(),
+            venue=venue,
+            organizer=self.organizer,
+        )
+        self.unsold_event = Event.objects.create(
+            name='Unsold Event',
+            date_time=timezone.now() + timedelta(days=7),
+            venue=venue,
+            organizer=self.organizer,
+        )
+        self.other_event = Event.objects.create(
+            name='Other Event',
+            date_time=timezone.now(),
+            venue=venue,
+            organizer=self.other_organizer,
+        )
+        general = TicketTier.objects.create(name='General', price='25.00', event=self.sold_event)
+        vip = TicketTier.objects.create(name='VIP', price='100.00', event=self.sold_event)
+        TicketTier.objects.create(name='General', price='30.00', event=self.unsold_event)
+
+        first_order = Order.objects.create(customer=self.user)
+        first_order.tickets.set([
+            Ticket.objects.create(tier=general),
+            Ticket.objects.create(tier=general),
+        ])
+        second_order = Order.objects.create(customer=self.user)
+        second_order.tickets.set([Ticket.objects.create(tier=vip)])
+
+    def test_my_events_requires_authentication(self):
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_regular_user_cannot_see_my_events(self):
+        self.client.force_authenticate(user=self.user)
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_organizer_only_sees_own_events(self):
+        self.client.force_authenticate(user=self.organizer)
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        event_ids = [event['id'] for event in response.data]
+        self.assertEqual(event_ids, [self.sold_event.id, self.unsold_event.id])
+
+    def test_my_events_include_tickets_sold_and_revenue(self):
+        self.client.force_authenticate(user=self.organizer)
+        response = self.client.get(self.url)
+
+        sold, unsold = response.data
+        self.assertEqual(sold['tickets_sold'], 3)
+        self.assertEqual(sold['revenue'], '150.00')
+        self.assertEqual(unsold['tickets_sold'], 0)
+        self.assertEqual(unsold['revenue'], '0.00')
