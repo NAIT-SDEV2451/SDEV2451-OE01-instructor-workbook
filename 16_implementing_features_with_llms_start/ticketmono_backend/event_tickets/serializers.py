@@ -34,6 +34,16 @@ class EventListReadOnlySerializer(serializers.ModelSerializer):
         fields = ("id", "name", "date_time", "venue", "organizer", "ticket_tiers")
 
 
+class MyEventSerializer(serializers.ModelSerializer):
+    venue = VenueSerializer(read_only=True)
+    tickets_sold = serializers.IntegerField(read_only=True)
+    revenue = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
+
+    class Meta:
+        model = Event
+        fields = ("id", "name", "date_time", "venue", "tickets_sold", "revenue")
+
+
 class CreateNewOrderItemSerializer(serializers.Serializer):
     event_id = serializers.IntegerField()
     ticket_tier_id = serializers.IntegerField()
